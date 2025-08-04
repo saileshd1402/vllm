@@ -209,6 +209,17 @@ class Worker(WorkerBase):
                     self.model_runner.model_memory_usage)) as profile_result:
             self.model_runner.profile_run()
 
+        logger.info(f"before_create: {profile_result.before_create}")
+        logger.info(f"before_profile: {profile_result.before_profile}")
+        logger.info(f"after_profile: {profile_result.after_profile}")
+        logger.info(f"weights_memory: {profile_result.weights_memory / 2.0**30:.2f} GiB")
+        logger.info(f"torch_peak_increase: {profile_result.torch_peak_increase / 2.0**30:.2f} GiB")
+        logger.info(f"non_torch_increase: {profile_result.non_torch_increase / 2.0**30:.2f} GiB")
+        logger.info(f"profile_time: {profile_result.profile_time:.2f} s")
+        logger.info(f"non_kv_cache_memory: {profile_result.non_kv_cache_memory / 2.0**30:.2f} GiB")
+        logger.info(f"total memory: {self.requested_memory / 2.0**30:.2f} GiB")
+        logger.info(f"free_memory: {profile_result.after_profile.free_memory}, in GiB: {GiB(profile_result.after_profile.free_memory)}")
+
         free_gpu_memory = profile_result.after_profile.free_memory
         # NOTE(woosuk): Here we assume that the other processes using the same
         # GPU did not change their memory usage during the profiling.

@@ -86,6 +86,8 @@ else:
 
 logger = init_logger(__name__)
 
+def log_memory_usage(msg: str):
+    logger.info(f"{msg}, Used: {torch.cuda.memory_allocated() / 1024**3:.2f} GiB, Total: {torch.cuda.get_device_properties(0).total_memory / 1024**3:.2f} GiB, Peak: {torch.cuda.memory_stats().get('allocated_bytes.all.peak', 0) / 1024**3:.2f} GiB")
 
 class GPUModelRunner(LoRAModelRunnerMixin):
 
@@ -2204,6 +2206,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # TODO: handle encoder-decoder models once we support them.
         if (self.is_multimodal_model and self.max_num_encoder_input_tokens > 0
                 and self.encoder_cache_size > 0):
+            log_memory_usage("inside profile_run before multimodal encoder")
 
             # NOTE: Currently model is profiled with a single non-text
             # modality with the max possible input tokens even when
@@ -2255,23 +2258,27 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             batched_dummy_mm_inputs = MultiModalKwargs.as_kwargs(
                 batched_dummy_mm_inputs,
                 device=self.device,
-            )
+            ) # torch.Size([1, 17, 3, 336, 336]) (2048 maxnumbatoken, 2448 encoderbudget)
 
             # Run multimodal encoder.
             dummy_encoder_outputs = self.model.get_multimodal_embeddings(
-                **batched_dummy_mm_inputs)
+                **batched_dummy_mm_inputs) # dummy_encoder_outputs[0].shape: torch.Size([2448, 5120])
 
             sanity_check_mm_encoder_outputs(
                 dummy_encoder_outputs,
                 expected_num_items=max_num_mm_items,
             )
+            log_memory_usage("inside profile_run before setting cache")
 
             # Cache the dummy encoder outputs.
             self.encoder_cache["tmp"] = dict(enumerate(dummy_encoder_outputs))
-
         # Add `is_profile` here to pre-allocate communication buffers
+        # torch.cuda.reset_peak_memory_stats()
+        log_memory_usage("inside profile_run before dummy run")
         hidden_states, last_hidden_states \
             = self._dummy_run(self.max_num_tokens, is_profile=True)
+        logger.info(f"dummy run hidden states and last hidden states shape: {hidden_states.shape}, {last_hidden_states.shape}")
+        log_memory_usage("inside profile_run after dummy run")
         if get_pp_group().is_last_rank:
             if self.is_pooling_model:
                 output = self._dummy_pooler_run(hidden_states)
@@ -2279,9 +2286,11 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 output = self._dummy_sampler_run(last_hidden_states)
         else:
             output = None
+        log_memory_usage("inside profile_run after _dummy_sampler_run / _dummy_pooler_run")
         self._sync_device()
         del hidden_states, output
         self.encoder_cache.clear()
+        log_memory_usage("inside profile_run after cache clear")
         gc.collect()
 
     def capture_model(self) -> None:
